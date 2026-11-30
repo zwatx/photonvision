@@ -35,6 +35,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.opencv.core.CvType;
 import org.opencv.core.Mat;
@@ -45,7 +46,6 @@ import org.photonvision.common.LoadJNI;
 import org.photonvision.common.configuration.ConfigProvider;
 import org.photonvision.common.dataflow.structures.Packet;
 import org.photonvision.common.util.TestUtils;
-import org.photonvision.vision.apriltag.AprilTagDetectorType;
 import org.photonvision.vision.apriltag.AprilTagFamily;
 import org.photonvision.vision.apriltag.NapaTagDetector;
 import org.photonvision.vision.calibration.CameraCalibrationCoefficients;
@@ -53,6 +53,7 @@ import org.photonvision.vision.calibration.CameraLensModel;
 import org.photonvision.vision.camera.QuirkyCamera;
 import org.photonvision.vision.frame.provider.FileFrameProvider;
 import org.photonvision.vision.pipeline.result.CVPipelineResult;
+import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Transform3d;
 import org.wpilib.vision.apriltag.AprilTagDetection;
 
@@ -76,13 +77,21 @@ public class NapaAprilTagTest {
     static Stream<Arguments> images() {
         return Stream.of(
                 Arguments.of(
-                        TestUtils.ApriltagTestImages.kTag1_640_480, AprilTagFamily.kTag36h11, kLifeCam),
+                        TestUtils.ApriltagTestImages.kTag1_640_480,
+                        AprilTagFamily.kTag36h11,
+                        kLifeCam),
                 Arguments.of(
-                        TestUtils.ApriltagTestImages.kTag1_16h5_1280, AprilTagFamily.kTag16h5, kLimelight),
+                        TestUtils.ApriltagTestImages.kTag1_16h5_1280,
+                        AprilTagFamily.kTag16h5,
+                        kLimelight),
                 Arguments.of(
-                        TestUtils.ApriltagTestImages.kTag_corner_1280, AprilTagFamily.kTag16h5, kLimelight),
+                        TestUtils.ApriltagTestImages.kTag_corner_1280,
+                        AprilTagFamily.kTag16h5,
+                        kLimelight),
                 Arguments.of(
-                        TestUtils.ApriltagTestImages.k36h11_stress_test, AprilTagFamily.kTag36h11, kLimelight));
+                        TestUtils.ApriltagTestImages.k36h11_stress_test,
+                        AprilTagFamily.kTag36h11,
+                        kLimelight));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -91,8 +100,8 @@ public class NapaAprilTagTest {
             TestUtils.ApriltagTestImages image,
             AprilTagFamily family,
             Supplier<CameraCalibrationCoefficients> calibration) {
-        List<Tag> aprilTag = detect(image, family, calibration, AprilTagDetectorType.kAprilTag);
-        List<Tag> napa = detect(image, family, calibration, AprilTagDetectorType.kNapa);
+        List<Tag> aprilTag = detect(image, family, calibration, FiducialAlgorithm.AprilTag);
+        List<Tag> napa = detect(image, family, calibration, FiducialAlgorithm.Napa);
         assertFalse(aprilTag.isEmpty(), "AprilTag found no tags in " + image);
 
         // The pipeline reports at most Packet.MAX_ARRAY_LEN targets, so when both hit that cap each
@@ -132,10 +141,17 @@ public class NapaAprilTagTest {
                 offsetY += b.y - a.y;
             }
             double range = expected.pose().getTranslation().getNorm();
-            double offset = expected.pose().getTranslation().getDistance(actual.pose().getTranslation());
+            double offset =
+                    expected.pose().getTranslation().getDistance(actual.pose().getTranslation());
             assertTrue(
                     offset < 0.05 * range,
-                    "tag " + expected.id() + " pose is " + offset + " m from AprilTag's at " + range + " m");
+                    "tag "
+                            + expected.id()
+                            + " pose is "
+                            + offset
+                            + " m from AprilTag's at "
+                            + range
+                            + " m");
         }
         System.out.println(
                 image
@@ -159,19 +175,69 @@ public class NapaAprilTagTest {
                 "corners are offset from AprilTag's on average");
     }
 
+    @ParameterizedTest
+    @EnumSource(FiducialAlgorithm.class)
+    public void testLayoutDerivedTargetPoses(FiducialAlgorithm algorithm) {
+        try (var pipeline = new AprilTagPipeline();
+                var provider =
+                        new FileFrameProvider(
+                                TestUtils.getApriltagImagePath(
+                                        TestUtils.ApriltagTestImages.k36h11_stress_test, false),
+                                TestUtils.WPI2020Image.FOV,
+                                kLimelight.get())) {
+            var settings = pipeline.getSettings();
+            settings.algorithm = algorithm;
+            settings.solvePNPEnabled = true;
+            settings.doMultiTarget = true;
+            settings.doSingleTargetAlways = false;
+            provider.requestFrameThresholdType(pipeline.getThresholdType());
+            try (var result = pipeline.run(provider.get(), QuirkyCamera.DefaultCamera)) {
+                assertTrue(
+                        result.multiTagResult.isPresent(),
+                        "Fixture must exercise multitag for " + algorithm);
+                var multi = result.multiTagResult.get();
+                var field = ConfigProvider.getInstance().getConfig().getFieldLayout();
+                int compared = 0;
+                for (var target : result.targets) {
+                    if (!multi.fiducialIDsUsed.contains((short) target.getFiducialId())) continue;
+                    var expected =
+                            new Transform3d(
+                                    new Pose3d().plus(multi.estimatedPose.best),
+                                    field.getTagPose(target.getFiducialId()).orElseThrow());
+                    var actual = target.getBestCameraToTarget3d();
+                    assertEquals(
+                            0,
+                            expected.getTranslation().getDistance(actual.getTranslation()),
+                            1e-8);
+                    assertEquals(
+                            0,
+                            Math.sin(
+                                    expected.getRotation()
+                                                    .relativeTo(actual.getRotation())
+                                                    .getAngle()
+                                            / 2),
+                            1e-8);
+                    compared++;
+                }
+                assertTrue(compared >= 2);
+            }
+        }
+    }
+
     @Test
     public void testSwitchingDetectorsAndFamilies() {
         // One pipeline switching detector and family gives what a fresh pipeline gives for each
-        // setting: NAPA, AprilTag, NAPA again, then NAPA with another family.
+        // setting, including resuming NAPA after ArUco, then NAPA with another family.
         var tag36h11 = TestUtils.ApriltagTestImages.kTag1_640_480;
         var tag16h5 = TestUtils.ApriltagTestImages.kTag1_16h5_1280;
-        var napa = AprilTagDetectorType.kNapa;
-        var aprilTag = AprilTagDetectorType.kAprilTag;
+        var napa = FiducialAlgorithm.Napa;
+        var aprilTag = FiducialAlgorithm.AprilTag;
         try (var pipeline = new AprilTagPipeline()) {
             pipeline.getSettings().solvePNPEnabled = true;
             pipeline.getSettings().outputMaximumTargets = 1000;
-            for (var detector : List.of(napa, aprilTag, napa)) {
-                List<Tag> tags = run(pipeline, tag36h11, AprilTagFamily.kTag36h11, kLifeCam, detector);
+            for (var detector : List.of(napa, FiducialAlgorithm.Aruco, napa, aprilTag, napa)) {
+                List<Tag> tags =
+                        run(pipeline, tag36h11, AprilTagFamily.kTag36h11, kLifeCam, detector);
                 assertFalse(tags.isEmpty(), detector + " found no tags");
                 assertEquals(detect(tag36h11, AprilTagFamily.kTag36h11, kLifeCam, detector), tags);
             }
@@ -203,18 +269,18 @@ public class NapaAprilTagTest {
     @SuppressWarnings("unchecked")
     public void testUpstreamPipelinesLoadWithNapa() {
         var settings = new AprilTagPipelineSettings();
-        settings.detector = AprilTagDetectorType.kAprilTag;
+        settings.algorithm = FiducialAlgorithm.AprilTag;
         var json = Jsonb.instance().type(CVPipelineSettings.class).toJson(settings);
         // A pipeline saved by upstream PhotonVision has neither field
         var fields = (Map<String, Object>) Jsonb.instance().type(Object.class).fromJson(json);
-        assertNotNull(fields.remove("detector"));
+        assertNotNull(fields.remove("algorithm"));
         assertNotNull(fields.remove("napaMinTagPx"));
         var upstreamJson = Jsonb.instance().type(Object.class).toJson(fields);
 
         var loaded =
                 (AprilTagPipelineSettings)
                         Jsonb.instance().type(CVPipelineSettings.class).fromJson(upstreamJson);
-        assertEquals(AprilTagDetectorType.kNapa, loaded.detector);
+        assertEquals(FiducialAlgorithm.Napa, loaded.algorithm);
         assertEquals(22, loaded.napaMinTagPx);
     }
 
@@ -243,7 +309,8 @@ public class NapaAprilTagTest {
             List<AprilTagDetection> plain = detector.detect(image, 16);
             assertEquals(1, plain.size());
 
-            // This mild lens barely bends so small a tag (about 0.005 px), but it does move its corners
+            // This mild lens barely bends so small a tag (about 0.005 px), but it does move its
+            // corners
             detector.setCalibration(calibration);
             List<AprilTagDetection> throughLens = detector.detect(image, 16);
             assertTrue(detector.isLensApplied());
@@ -264,7 +331,8 @@ public class NapaAprilTagTest {
             assertFalse(detector.isLensApplied());
             detector.setCalibration(withLensModel(calibration, CameraLensModel.LENSMODEL_OPENCV));
             assertEquals(summary(throughLens), summary(detector.detect(image, 16)));
-            detector.setCalibration(withLensModel(calibration, CameraLensModel.LENSMODEL_STERIOGRAPHIC));
+            detector.setCalibration(
+                    withLensModel(calibration, CameraLensModel.LENSMODEL_STERIOGRAPHIC));
             assertEquals(summary(plain), summary(detector.detect(image, 16)));
             assertFalse(detector.isLensApplied());
         } finally {
@@ -322,11 +390,11 @@ public class NapaAprilTagTest {
             TestUtils.ApriltagTestImages image,
             AprilTagFamily family,
             Supplier<CameraCalibrationCoefficients> calibration,
-            AprilTagDetectorType detector) {
+            FiducialAlgorithm algorithm) {
         try (var pipeline = new AprilTagPipeline()) {
             pipeline.getSettings().solvePNPEnabled = true;
             pipeline.getSettings().outputMaximumTargets = 1000;
-            return run(pipeline, image, family, calibration, detector);
+            return run(pipeline, image, family, calibration, algorithm);
         }
     }
 
@@ -335,9 +403,9 @@ public class NapaAprilTagTest {
             TestUtils.ApriltagTestImages image,
             AprilTagFamily family,
             Supplier<CameraCalibrationCoefficients> calibration,
-            AprilTagDetectorType detector) {
+            FiducialAlgorithm algorithm) {
         pipeline.getSettings().tagFamily = family;
-        pipeline.getSettings().detector = detector;
+        pipeline.getSettings().algorithm = algorithm;
         List<Tag> tags = new ArrayList<>();
         try (var frameProvider =
                 new FileFrameProvider(
@@ -369,7 +437,8 @@ public class NapaAprilTagTest {
 
     private static Mat grayImage(TestUtils.ApriltagTestImages image) {
         return Imgcodecs.imread(
-                TestUtils.getApriltagImagePath(image, false).toString(), Imgcodecs.IMREAD_GRAYSCALE);
+                TestUtils.getApriltagImagePath(image, false).toString(),
+                Imgcodecs.IMREAD_GRAYSCALE);
     }
 
     private static List<String> summary(List<AprilTagDetection> detections) {

@@ -22,12 +22,12 @@ import org.photonvision.common.LoadJNI;
 import org.photonvision.common.LoadJNI.JNITypes;
 import org.photonvision.common.logging.LogGroup;
 import org.photonvision.common.logging.Logger;
-import org.photonvision.vision.apriltag.AprilTagDetectorType;
 import org.photonvision.vision.apriltag.AprilTagFamily;
 import org.photonvision.vision.apriltag.NapaTagDetector;
 import org.photonvision.vision.calibration.CameraCalibrationCoefficients;
 import org.photonvision.vision.opencv.CVMat;
 import org.photonvision.vision.pipe.CVPipe;
+import org.photonvision.vision.pipeline.FiducialAlgorithm;
 import org.wpilib.vision.apriltag.AprilTagDetection;
 import org.wpilib.vision.apriltag.AprilTagDetector;
 
@@ -101,7 +101,7 @@ public class AprilTagDetectionPipe
 
     // NAPA runs when chosen and its library is loaded; otherwise AprilTag does
     private boolean shouldUseNapa(AprilTagDetectionPipeParams params) {
-        if (params.detector() != AprilTagDetectorType.kNapa) {
+        if (params.algorithm() != FiducialAlgorithm.Napa) {
             return false;
         }
         if (LoadJNI.hasLoaded(JNITypes.NAPA)) {
@@ -128,6 +128,12 @@ public class AprilTagDetectionPipe
         m_napaDetector.setCalibration(params.calibration());
     }
 
+    /** Release inactive NAPA resources and force reconfiguration when this pipe resumes. */
+    public void deactivate() {
+        closeNapaDetector();
+        params = null;
+    }
+
     private void closeNapaDetector() {
         if (m_napaDetector != null) {
             m_napaDetector.close();
@@ -139,7 +145,7 @@ public class AprilTagDetectionPipe
      * @param family the tag family to find
      * @param detectorParams AprilTag's settings; NAPA uses only their thread count
      * @param quadParams AprilTag's quad thresholds; NAPA ignores them
-     * @param detector the detector to run
+     * @param algorithm the detector to run
      * @param napaMinTagPx the smallest tag side, in pixels, NAPA is guaranteed to find
      * @param calibration the camera's calibration at the current resolution, or null; NAPA fits tag
      *     sides through its lens. Compared by reference: FrameStaticProperties keeps the same
@@ -149,7 +155,7 @@ public class AprilTagDetectionPipe
             AprilTagFamily family,
             AprilTagDetector.Config detectorParams,
             AprilTagDetector.QuadThresholdParameters quadParams,
-            AprilTagDetectorType detector,
+            FiducialAlgorithm algorithm,
             int napaMinTagPx,
             CameraCalibrationCoefficients calibration) {}
 }

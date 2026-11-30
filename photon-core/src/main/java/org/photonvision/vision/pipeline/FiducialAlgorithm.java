@@ -15,12 +15,11 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-package org.photonvision.vision.apriltag;
+package org.photonvision.vision.pipeline;
 
-/** The detector an AprilTag pipeline runs. PipelineTypes.ts mirrors its ordinals. */
-public enum AprilTagDetectorType {
-    /** WPILib's AprilTagDetector, built on upstream AprilTag 3. */
-    kAprilTag,
-    /** NAPA (https://github.com/zwatx/NAPA). */
-    kNapa
+/** The fiducial detector used by the AprilTag pipeline. */
+public enum FiducialAlgorithm {
+    AprilTag,
+    Aruco,
+    Napa
 }

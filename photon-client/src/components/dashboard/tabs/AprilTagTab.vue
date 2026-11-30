@@ -1,51 +1,50 @@
 <script setup lang="ts">
-import {
-  PipelineType,
-  type AprilTagPipelineSettings,
-  AprilTagDetectorType,
-  AprilTagFamily
-} from "@/types/PipelineTypes";
+import { FiducialAlgorithm, PipelineType, type AprilTagPipelineSettings, AprilTagFamily } from "@/types/PipelineTypes";
+import { type WebsocketNumberPair } from "@/types/WebsocketDataTypes";
 
 import { computed } from "vue";
 import { useStateStore } from "@/stores/StateStore";
 import { useCameraSettingsStore } from "@/stores/settings/CameraSettingsStore";
 import { useSettingsStore } from "@/stores/settings/GeneralSettingsStore";
 import { useCustomBreakpoints } from "@/lib/Breakpoints";
+import { normalizeNumberPair } from "@/lib/PhotonUtils";
 import IconAlertCircleOutline from "~icons/mdi/alert-circle-outline";
 
-// TODO fix pipeline typing in order to fix this, the store settings call should be able to infer that only valid pipeline type settings are exposed based on pre-checks for the entire config section
-// Defer reference to store access method
 const currentPipelineSettings = computed<AprilTagPipelineSettings>(
   () => useCameraSettingsStore().currentPipelineSettings as AprilTagPipelineSettings
 );
+const algorithm = computed<FiducialAlgorithm>(() => currentPipelineSettings.value.algorithm);
 const breakpoints = useCustomBreakpoints();
 const mdAndDown = breakpoints.smallerOrEqual("md");
 const interactiveCols = computed(() =>
   mdAndDown.value && (!useStateStore().sidebarFolded || useCameraSettingsStore().isDriverMode) ? 8 : 7
 );
-const napaChosen = computed(() => currentPipelineSettings.value.detector === AprilTagDetectorType.Napa);
 // Without NAPA's library the pipeline runs AprilTag, so show AprilTag's settings
-const usingNapa = computed(() => napaChosen.value && useSettingsStore().general.napaWorking);
+const napaUnavailable = computed(
+  () => algorithm.value === FiducialAlgorithm.Napa && !useSettingsStore().general.napaWorking
+);
+const usingNapa = computed(() => algorithm.value === FiducialAlgorithm.Napa && !napaUnavailable.value);
+const usingAprilTag = computed(() => algorithm.value === FiducialAlgorithm.AprilTag || napaUnavailable.value);
 </script>
 
 <template>
   <div v-if="currentPipelineSettings.pipelineType === PipelineType.AprilTag">
     <pv-select
-      v-model="currentPipelineSettings.detector"
-      label="Detector"
-      tooltip="NAPA is faster and finds smaller tags. AprilTag is the upstream detector WPILib uses."
+      :model-value="algorithm"
+      label="Algorithm"
+      tooltip="Fiducial detection algorithm used by this pipeline. NAPA is faster and finds smaller tags, AprilTag is the upstream detector WPILib uses, and ArUco is OpenCV's detector."
       :items="[
-        { value: AprilTagDetectorType.Napa, name: 'NAPA' },
-        { value: AprilTagDetectorType.AprilTag, name: 'AprilTag' }
+        { name: 'NAPA', value: FiducialAlgorithm.Napa },
+        { name: 'AprilTag', value: FiducialAlgorithm.AprilTag },
+        { name: 'ArUco', value: FiducialAlgorithm.Aruco }
       ]"
       :select-cols="interactiveCols"
       @update:modelValue="
-        (value: AprilTagDetectorType) =>
-          useCameraSettingsStore().changeCurrentPipelineSetting({ detector: value }, false)
+        (value: FiducialAlgorithm) => useCameraSettingsStore().changeCurrentPipelineSetting({ algorithm: value }, true)
       "
     />
     <pv-alert
-      v-if="napaChosen && !usingNapa"
+      v-if="napaUnavailable"
       class="my-2"
       color="error"
       :icon="IconAlertCircleOutline"
@@ -75,66 +74,68 @@ const usingNapa = computed(() => napaChosen.value && useSettingsStore().general.
         (value: number) => useCameraSettingsStore().changeCurrentPipelineSetting({ napaMinTagPx: value }, false)
       "
     />
-    <pv-slider
-      v-if="!usingNapa"
-      v-model="currentPipelineSettings.decimate"
-      :slider-cols="interactiveCols"
-      label="Decimate"
-      tooltip="Increases FPS at the expense of range by reducing image resolution initially"
-      :min="1"
-      :max="8"
-      @update:modelValue="
-        (value: number) => useCameraSettingsStore().changeCurrentPipelineSetting({ decimate: value }, false)
-      "
-    />
-    <pv-slider
-      v-if="!usingNapa"
-      v-model="currentPipelineSettings.blur"
-      :slider-cols="interactiveCols"
-      label="Blur"
-      tooltip="Gaussian blur added to the image, high FPS cost for slightly decreased noise"
-      :min="0"
-      :max="5"
-      :step="0.1"
-      @update:modelValue="
-        (value: number) => useCameraSettingsStore().changeCurrentPipelineSetting({ blur: value }, false)
-      "
-    />
-    <pv-slider
-      v-model="currentPipelineSettings.threads"
-      :slider-cols="interactiveCols"
-      label="Threads"
-      tooltip="Number of threads the detector uses for each frame"
-      :min="1"
-      :max="8"
-      @update:modelValue="
-        (value: number) => useCameraSettingsStore().changeCurrentPipelineSetting({ threads: value }, false)
-      "
-    />
-    <pv-slider
-      v-model="currentPipelineSettings.decisionMargin"
-      :slider-cols="interactiveCols"
-      label="Decision Margin Cutoff"
-      tooltip="Tags with a 'margin' (decoding quality score) less than this wil be rejected. Increase this to reduce the number of false positive detections"
-      :min="0"
-      :max="250"
-      @update:modelValue="
-        (value: number) => useCameraSettingsStore().changeCurrentPipelineSetting({ decisionMargin: value }, false)
-      "
-    />
-    <pv-slider
-      v-model="currentPipelineSettings.numIterations"
-      :slider-cols="interactiveCols"
-      label="Pose Estimation Iterations"
-      tooltip="Number of iterations the pose estimation algorithm will run, 50-100 is a good starting point"
-      :min="0"
-      :max="500"
-      @update:modelValue="
-        (value: number) => useCameraSettingsStore().changeCurrentPipelineSetting({ numIterations: value }, false)
-      "
-    />
+    <template v-if="usingAprilTag">
+      <pv-slider
+        v-model="currentPipelineSettings.decimate"
+        :slider-cols="interactiveCols"
+        label="Decimate"
+        tooltip="Increases FPS at the expense of range by reducing image resolution initially"
+        :min="1"
+        :max="8"
+        @update:modelValue="
+          (value: number) => useCameraSettingsStore().changeCurrentPipelineSetting({ decimate: value }, false)
+        "
+      />
+      <pv-slider
+        v-model="currentPipelineSettings.blur"
+        :slider-cols="interactiveCols"
+        label="Blur"
+        tooltip="Gaussian blur added to the image, high FPS cost for slightly decreased noise"
+        :min="0"
+        :max="5"
+        :step="0.1"
+        @update:modelValue="
+          (value: number) => useCameraSettingsStore().changeCurrentPipelineSetting({ blur: value }, false)
+        "
+      />
+    </template>
+    <template v-if="algorithm !== FiducialAlgorithm.Aruco">
+      <pv-slider
+        v-model="currentPipelineSettings.threads"
+        :slider-cols="interactiveCols"
+        label="Threads"
+        tooltip="Number of threads the detector uses for each frame"
+        :min="1"
+        :max="8"
+        @update:modelValue="
+          (value: number) => useCameraSettingsStore().changeCurrentPipelineSetting({ threads: value }, false)
+        "
+      />
+      <pv-slider
+        v-model="currentPipelineSettings.decisionMargin"
+        :slider-cols="interactiveCols"
+        label="Decision Margin Cutoff"
+        tooltip="Tags with a 'margin' (decoding quality score) less than this wil be rejected. Increase this to reduce the number of false positive detections"
+        :min="0"
+        :max="250"
+        @update:modelValue="
+          (value: number) => useCameraSettingsStore().changeCurrentPipelineSetting({ decisionMargin: value }, false)
+        "
+      />
+      <pv-slider
+        v-model="currentPipelineSettings.numIterations"
+        :slider-cols="interactiveCols"
+        label="Pose Estimation Iterations"
+        tooltip="Number of iterations the pose estimation algorithm will run, 50-100 is a good starting point"
+        :min="0"
+        :max="500"
+        @update:modelValue="
+          (value: number) => useCameraSettingsStore().changeCurrentPipelineSetting({ numIterations: value }, false)
+        "
+      />
+    </template>
     <pv-switch
-      v-if="!usingNapa"
+      v-if="usingAprilTag"
       v-model="currentPipelineSettings.refineEdges"
       :switch-cols="interactiveCols"
       label="Refine Edges"
@@ -144,5 +145,104 @@ const usingNapa = computed(() => napaChosen.value && useSettingsStore().general.
           value !== undefined && useCameraSettingsStore().changeCurrentPipelineSetting({ refineEdges: value }, false)
       "
     />
+    <template v-if="algorithm === FiducialAlgorithm.Aruco">
+      <pv-range-slider
+        v-model="currentPipelineSettings.threshWinSizes"
+        label="Thresh Min/Max Size"
+        tooltip="The minimum and maximum adaptive threshold window size. Larger windows tend more towards global thresholding, but small windows can be weak to noise."
+        :min="3"
+        :max="255"
+        :slider-cols="interactiveCols"
+        :step="2"
+        @update:modelValue="
+          (value: WebsocketNumberPair | [number, number]) =>
+            useCameraSettingsStore().changeCurrentPipelineSetting({ threshWinSizes: normalizeNumberPair(value) }, false)
+        "
+      />
+      <pv-slider
+        v-model="currentPipelineSettings.threshStepSize"
+        :slider-cols="interactiveCols"
+        label="Thresh Step Size"
+        tooltip="Smaller values will cause more steps between the min/max sizes. More, varied steps can improve detection robustness to lighting, but may decrease performance."
+        :min="2"
+        :max="128"
+        :step="1"
+        @update:modelValue="
+          (value: number) => useCameraSettingsStore().changeCurrentPipelineSetting({ threshStepSize: value }, false)
+        "
+      />
+      <pv-slider
+        v-model="currentPipelineSettings.threshConstant"
+        :slider-cols="interactiveCols"
+        label="Thresh Constant"
+        tooltip="Affects the threshold window mean value cutoff for all steps. Higher values can improve performance, but may harm detection rate."
+        :min="0"
+        :max="128"
+        :step="1"
+        @update:modelValue="
+          (value: number) => useCameraSettingsStore().changeCurrentPipelineSetting({ threshConstant: value }, false)
+        "
+      />
+      <pv-switch
+        v-model="currentPipelineSettings.useCornerRefinement"
+        label="Refine Corners"
+        tooltip="Further refine the initial corners with subpixel accuracy."
+        :switch-cols="interactiveCols"
+        @update:modelValue="
+          (value: boolean | undefined) =>
+            value !== undefined &&
+            useCameraSettingsStore().changeCurrentPipelineSetting({ useCornerRefinement: value }, false)
+        "
+      />
+      <pv-switch
+        v-model="currentPipelineSettings.debugThreshold"
+        label="Debug Threshold"
+        tooltip="Display the first threshold step to the color stream."
+        :switch-cols="interactiveCols"
+        @update:modelValue="
+          (value: boolean | undefined) =>
+            value !== undefined &&
+            useCameraSettingsStore().changeCurrentPipelineSetting({ debugThreshold: value }, false)
+        "
+      />
+      <pv-switch
+        v-model="currentPipelineSettings.useAruco3"
+        label="ArUco3"
+        tooltip="Enable the faster ArUco3 detector. Trades some accuracy for speed."
+        :switch-cols="interactiveCols"
+        @update:modelValue="
+          (value: boolean | undefined) =>
+            value !== undefined && useCameraSettingsStore().changeCurrentPipelineSetting({ useAruco3: value }, false)
+        "
+      />
+      <pv-slider
+        v-model="currentPipelineSettings.aruco3MinMarkerSideRatio"
+        :slider-cols="interactiveCols"
+        label="ArUco3 Min Marker Side Ratio"
+        tooltip="Smallest marker side as a fraction of the largest image dimension. Higher values filter noise but reduce detection range."
+        :min="0.01"
+        :max="0.5"
+        :disabled="!currentPipelineSettings.useAruco3"
+        :step="0.01"
+        @update:modelValue="
+          (value: number) =>
+            useCameraSettingsStore().changeCurrentPipelineSetting({ aruco3MinMarkerSideRatio: value }, false)
+        "
+      />
+      <pv-slider
+        v-model="currentPipelineSettings.aruco3MinCanonicalImgSide"
+        :slider-cols="interactiveCols"
+        label="ArUco3 Min Canonical Image Side"
+        tooltip="Minimum side length of the undistorted marker image, in pixels. Higher values reject distant or skewed markers."
+        :min="16"
+        :max="256"
+        :disabled="!currentPipelineSettings.useAruco3"
+        :step="1"
+        @update:modelValue="
+          (value: number) =>
+            useCameraSettingsStore().changeCurrentPipelineSetting({ aruco3MinCanonicalImgSide: value }, false)
+        "
+      />
+    </template>
   </div>
 </template>

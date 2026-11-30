@@ -59,8 +59,8 @@ public class NapaTagDetector implements AutoCloseable {
     private int m_threads = 1;
     // The last calibration passed to setCalibration, so repeated calls cost nothing
     private CameraCalibrationCoefficients m_requestedCalibration;
-    // The calibration whose lens NAPA uses at that calibration's resolution: null without one, for an
-    // mrcal model, or once NAPA has rejected it
+    // The calibration whose lens NAPA uses at its resolution; null without one, for mrcal,
+    // or once NAPA has rejected it
     private CameraCalibrationCoefficients m_lensCalibration;
     // Whether NAPA's lens is set now, for the last image's resolution
     private boolean m_lensApplied;
@@ -86,8 +86,8 @@ public class NapaTagDetector implements AutoCloseable {
     }
 
     /**
-     * Sets how many threads each detection may use. Results are the same at every count; only latency
-     * changes. If the threads can't be started, NAPA keeps the previous count.
+     * Sets how many threads each detection may use. Results are the same at every count; only
+     * latency changes. If the threads can't be started, NAPA keeps the previous count.
      *
      * @param threads clamped to 1 through 16
      */
@@ -105,9 +105,9 @@ public class NapaTagDetector implements AutoCloseable {
     }
 
     /**
-     * Fits tag sides through the camera's lens, which straightens the corners of tags the lens bends.
-     * The lens applies to images at the calibration's resolution; others, a null calibration and
-     * mrcal models fit sides in pixels.
+     * Fits tag sides through the camera's lens, which straightens the corners of tags the lens
+     * bends. The lens applies to images at the calibration's resolution; others, a null calibration
+     * and mrcal models fit sides in pixels.
      *
      * @param calibration the camera's calibration at the current resolution, or null; compared by
      *     reference
@@ -213,7 +213,8 @@ public class NapaTagDetector implements AutoCloseable {
             int offset = i * NapaJNI.kValuesPerDetection;
             double[] corners = new double[8];
             for (int k = 0; k < 4; k++) {
-                int napaCorner = offset + 3 + 2 * kUpstreamOrder[k]; // corners follow ID, hamming, margin
+                int napaCorner =
+                        offset + 3 + 2 * kUpstreamOrder[k]; // corners follow ID, hamming, margin
                 corners[2 * k] = values[napaCorner] + 0.5;
                 corners[2 * k + 1] = values[napaCorner + 1] + 0.5;
             }
@@ -238,8 +239,8 @@ public class NapaTagDetector implements AutoCloseable {
     }
 
     /**
-     * The homography from upstream AprilTag's tag coordinates to these image corners, row-major, with
-     * its last entry 1.
+     * The homography from upstream AprilTag's tag coordinates to these image corners, row-major,
+     * with its last entry 1.
      */
     public static double[] homography(double[] corners) {
         var system = new SimpleMatrix(8, 8);
