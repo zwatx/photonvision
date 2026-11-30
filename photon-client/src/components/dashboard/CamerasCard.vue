@@ -40,13 +40,13 @@ const performanceRecommendation = computed<string>(() => {
 
 <template>
   <pv-card class="flex h-full flex-col">
-    <div class="flex items-center justify-between gap-3 pb-2">
+    <div class="flex flex-wrap items-center justify-between gap-3 pb-2">
       <span class="text-lg font-semibold">Cameras</span>
       <pv-chip
         v-if="useCameraSettingsStore().currentCameraSettings.isConnected"
         label
         :color="fpsTooLow ? 'error' : 'primary'"
-        class="m-0 p-0 text-lg"
+        class="m-0 p-0 text-lg whitespace-normal!"
         variant="text"
       >
         <span class="pr-1 tabular-nums"
@@ -93,9 +93,17 @@ const performanceRecommendation = computed<string>(() => {
 .stream-view {
   max-width: 500px;
 }
+/* On narrow screens, stack the streams and let each take its own aspect-ratio height. A full-height
+   (h-full) child in a wrapping row shares the container's height, so stacked streams overflow it. */
 @media only screen and (max-width: 512px) {
+  .stream-viewer-container {
+    flex-direction: column;
+    flex-wrap: nowrap;
+  }
   .stream-view {
-    min-width: 80%;
+    flex: none;
+    width: 100%;
+    height: auto;
   }
 }
 </style>
