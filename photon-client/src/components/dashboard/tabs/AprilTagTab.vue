@@ -32,7 +32,7 @@ const usingAprilTag = computed(() => algorithm.value === FiducialAlgorithm.April
     <pv-select
       :model-value="algorithm"
       label="Algorithm"
-      tooltip="Fiducial detection algorithm used by this pipeline. NAPA is faster and finds smaller tags, AprilTag is the upstream detector WPILib uses, and ArUco is OpenCV's detector."
+      tooltip="Fiducial detection algorithm used by this pipeline. Switching algorithms preserves this pipeline's settings."
       :items="[
         { name: 'NAPA', value: FiducialAlgorithm.Napa },
         { name: 'AprilTag', value: FiducialAlgorithm.AprilTag },

@@ -225,6 +225,40 @@ public class NapaAprilTagTest {
     }
 
     @Test
+    public void testNapaCalibrationRemovedAndRestored() {
+        var image = TestUtils.ApriltagTestImages.kTag1_640_480;
+        var family = AprilTagFamily.kTag36h11;
+        try (var pipeline = new AprilTagPipeline()) {
+            pipeline.getSettings().solvePNPEnabled = true;
+            var calibrated = run(pipeline, image, family, kLifeCam, FiducialAlgorithm.Napa);
+            assertFalse(calibrated.isEmpty());
+            var uncalibrated = run(pipeline, image, family, () -> null, FiducialAlgorithm.Napa);
+            assertFalse(uncalibrated.isEmpty());
+            assertEquals(detect(image, family, () -> null, FiducialAlgorithm.Napa), uncalibrated);
+            for (var tag : uncalibrated) assertEquals(new Transform3d(), tag.pose());
+            assertEquals(
+                    calibrated, run(pipeline, image, family, kLifeCam, FiducialAlgorithm.Napa));
+        }
+    }
+
+    @Test
+    public void testNapaQualityFilterUpdatesInPlace() {
+        var image = TestUtils.ApriltagTestImages.kTag1_640_480;
+        var family = AprilTagFamily.kTag36h11;
+        try (var pipeline = new AprilTagPipeline()) {
+            var settings = pipeline.getSettings();
+            settings.algorithm = FiducialAlgorithm.Napa;
+            settings.decisionMargin = Integer.MAX_VALUE;
+            assertTrue(run(pipeline, image, family, kLifeCam, FiducialAlgorithm.Napa).isEmpty());
+            settings.decisionMargin = 0;
+            var accepted = run(pipeline, image, family, kLifeCam, FiducialAlgorithm.Napa);
+            assertFalse(accepted.isEmpty());
+            settings.decisionMargin = Integer.MAX_VALUE;
+            assertTrue(run(pipeline, image, family, kLifeCam, FiducialAlgorithm.Napa).isEmpty());
+        }
+    }
+
+    @Test
     public void testSwitchingDetectorsAndFamilies() {
         // One pipeline switching detector and family gives what a fresh pipeline gives for each
         // setting, including resuming NAPA after ArUco, then NAPA with another family.
