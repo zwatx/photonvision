@@ -74,9 +74,9 @@ dependencies {
         transitive = false
     }
 
-    implementation "org.photonvision:photon-napa-java:$napaVersion"
+    implementation "org.napa:photon-napa-java:$napaVersion"
 
-    wpilibNatives("org.photonvision:photon-napa-jni:$napaVersion:$jniPlatform") {
+    wpilibNatives("org.napa:photon-napa-jni:$napaVersion:$jniPlatform") {
         transitive = false
     }
 
